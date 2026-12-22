@@ -1,73 +1,40 @@
 package com.eternal.app
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
-import android.speech.RecognizerIntent
+import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.lifecycle.lifecycleScope
+import com.eternal.app.ai.LinaEngine
+import com.eternal.app.data.*
+import com.eternal.app.security.ApiKeyVault
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 private val Night = Color(0xFF111318)
@@ -79,192 +46,478 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        speaker = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) speaker?.language = Locale("ar")
-        }
-        setContent { MaterialTheme { EternalApp(speak = { say(it) }) } }
-    }
 
-    private fun say(text: String) {
-        speaker?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "eternal-${System.currentTimeMillis()}")
+        speaker = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                speaker?.language = Locale("ar")
+            }
+        }
+
+        setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    EternalRoot(
+                        database = EternalDatabase.get(applicationContext),
+                        speak = { text ->
+                            speaker?.speak(
+                                text,
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "lina-${System.currentTimeMillis()}"
+                            )
+                        }
+                    )
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
         speaker?.stop()
         speaker?.shutdown()
         speaker = null
+        LinaEngine.close()
         super.onDestroy()
     }
 }
 
-private data class ChatLine(val fromUser: Boolean, val text: String)
-
 @Composable
-private fun EternalApp(speak: (String) -> Unit) {
+private fun EternalRoot(
+    database: EternalDatabase,
+    speak: (String) -> Unit
+) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val prefs = remember { context.getSharedPreferences("eternal_local", Context.MODE_PRIVATE) }
-    val history = remember {
-        mutableStateListOf<ChatLine>().apply {
-            prefs.getString("history", "")?.lineSequence()?.filter { it.isNotBlank() }?.toList()?.takeLast(80)?.forEach {
-                val split = it.split("|", limit = 2)
-                if (split.size == 2) add(ChatLine(split[0] == "U", split[1]))
+    val dao = database.dao()
+    val scope = rememberCoroutineScope()
+    val prefs = remember {
+        context.getSharedPreferences("eternal_settings", Context.MODE_PRIVATE)
+    }
+
+    val messages by dao.observeMessages().collectAsState(initial = emptyList())
+    val memories by dao.observeMemories().collectAsState(initial = emptyList())
+
+    var tab by remember { mutableStateOf("chat") }
+    var draft by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("لينا جاهزة للمحادثة") }
+    var thinking by remember { mutableStateOf(false) }
+
+    var mode by remember { mutableStateOf(prefs.getString("ai_mode", "local") ?: "local") }
+    var modelPath by remember { mutableStateOf(prefs.getString("model_path", "") ?: "") }
+    var endpoint by remember {
+        mutableStateOf(
+            prefs.getString("api_endpoint", "https://api.openai.com/v1/chat/completions") ?: ""
+        )
+    }
+    var modelName by remember {
+        mutableStateOf(prefs.getString("api_model", "gpt-4o-mini") ?: "")
+    }
+    var apiKey by remember { mutableStateOf(ApiKeyVault.read(context)) }
+
+    var memoryTitle by remember { mutableStateOf("") }
+    var memoryContent by remember { mutableStateOf("") }
+    var editingMemoryId by remember { mutableStateOf(0L) }
+
+    val modelPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val displayName = context.contentResolver.query(
+                        uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else "lina-model.task"
+                    } ?: "lina-model.task"
+
+                    require(displayName.endsWith(".task", true)) {
+                        "في هذا الإصدار اختر نموذج MediaPipe بصيغة .task فقط."
+                    }
+
+                    val destination = File(context.filesDir, "lina-model.task")
+                    context.contentResolver.openInputStream(uri).use { input ->
+                        requireNotNull(input) { "تعذر فتح ملف النموذج." }
+                        destination.outputStream().use { output -> input.copyTo(output) }
+                    }
+
+                    modelPath = destination.absolutePath
+                    prefs.edit().putString("model_path", modelPath).apply()
+                    status = "تم استيراد النموذج. سيُحمّل عند أول رسالة."
+                } catch (error: Exception) {
+                    status = error.message ?: "تعذر استيراد النموذج."
+                }
             }
         }
     }
-    var draft by remember { mutableStateOf("") }
-    var memory by remember { mutableStateOf(prefs.getString("memory", "") ?: "") }
-    var showCamera by remember { mutableStateOf(false) }
-    var cameraGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.CAMERA)) }
-    var micGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO)) }
-    var status by remember { mutableStateOf("لينا هنا معاك. تقدر تكتب أو تستعمل الصوت.") }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        cameraGranted = result[Manifest.permission.CAMERA] == true || hasPermission(context, Manifest.permission.CAMERA)
-        if (cameraGranted) showCamera = true
-        micGranted = result[Manifest.permission.RECORD_AUDIO] == true || hasPermission(context, Manifest.permission.RECORD_AUDIO)
-        if (showCamera && !cameraGranted) status = "صلاحية الكاميرا مرفوضة. تقدر تفعّلها من إعدادات الهاتف."
-    }
-    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) draft = spoken
-        else status = "ما قدرتش نلتقط الكلام. جرّب مرة أخرى."
-    }
-
-    fun saveHistory() {
-        prefs.edit().putString("history", history.takeLast(80).joinToString("\n") { (if (it.fromUser) "U" else "L") + "|" + it.text.replace("\n", " ") }).apply()
-    }
     fun sendMessage() {
-        val message = draft.trim()
-        if (message.isEmpty()) return
-        history.add(ChatLine(true, message))
-        val reply = localReply(message, memory)
-        history.add(ChatLine(false, reply))
+        val text = draft.trim()
+        if (text.isBlank() || thinking) return
+
         draft = ""
-        saveHistory()
-        speak(reply)
-        status = "المحادثة محفوظة على الهاتف."
+        thinking = true
+        status = "لينا تفكر..."
+
+        scope.launch {
+            try {
+                dao.insertMessage(MessageEntity(role = "user", content = text))
+
+                val history = dao.recentMessages()
+                val savedMemories = dao.getMemories()
+                val relationship = dao.getRelationship() ?: RelationshipEntity()
+
+                val reply = LinaEngine.reply(
+                    context = context,
+                    mode = mode,
+                    modelPath = modelPath,
+                    endpoint = endpoint,
+                    modelName = modelName,
+                    apiKey = apiKey,
+                    memories = savedMemories,
+                    relationship = relationship,
+                    history = history.filter { it.role != "user" || it.content != text },
+                    userMessage = text
+                )
+
+                dao.insertMessage(MessageEntity(role = "assistant", content = reply))
+
+                dao.saveRelationship(
+                    relationship.copy(
+                        trust = (relationship.trust + 1).coerceAtMost(100),
+                        closeness = (relationship.closeness + 1).coerceAtMost(100),
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+
+                status = "لينا ردّت"
+                speak(reply)
+            } catch (error: Exception) {
+                status = error.message ?: "حدث خطأ أثناء توليد الرد."
+            } finally {
+                thinking = false
+            }
+        }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Night) {
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("ETERNAL", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(10.dp))
+        Column(
+            modifier = Modifier.fillMaxSize().padding(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "ETERNAL",
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.width(12.dp))
                 Text("Lina", color = Lilac, fontSize = 18.sp)
                 Spacer(Modifier.weight(1f))
-                Text("OFFLINE", color = Color(0xFF9DD6B0), fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-            val pulse = rememberInfiniteTransition(label = "lina-idle")
-            val alpha by pulse.animateFloat(0.94f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "portrait-pulse")
-            Image(
-                painter = painterResource(R.drawable.lina_reference),
-                contentDescription = "Lina portrait identity reference",
-                modifier = Modifier.fillMaxWidth().height(270.dp).clip(RoundedCornerShape(22.dp)).alpha(alpha),
-                contentScale = ContentScale.Crop
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(status, color = Lilac, fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(history.takeLast(30)) { line ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = if (line.fromUser) Color(0xFF303744) else Panel),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text((if (line.fromUser) "أنت: " else "لينا: ") + line.text, color = Color.White, modifier = Modifier.padding(11.dp), fontSize = 14.sp)
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Panel).padding(12.dp)) {
-                    if (draft.isEmpty()) Text("اكتب رسالة للينا...", color = Color.Gray)
-                    BasicTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp), maxLines = 3)
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { sendMessage() }, colors = ButtonDefaults.buttonColors(containerColor = Lilac)) { Text("إرسال", color = Night) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = {
-                    if (!micGranted) permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                    else {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-DZ")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "تكلم مع لينا")
-                        }
-                        runCatching { speechLauncher.launch(intent) }.onFailure { status = "خدمة التعرف على الصوت غير متاحة في الهاتف." }
-                    }
-                }, modifier = Modifier.weight(1f)) { Text("🎙 صوت") }
-                OutlinedButton(onClick = {
-                    if (!cameraGranted) permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
-                    else showCamera = !showCamera
-                }, modifier = Modifier.weight(1f)) { Text(if (showCamera) "إيقاف الكاميرا" else "📷 الكاميرا") }
-                OutlinedButton(onClick = {
-                    history.clear(); prefs.edit().remove("history").apply(); status = "تم مسح سجل المحادثة من هذا الهاتف."
-                }, modifier = Modifier.weight(1f)) { Text("مسح") }
-            }
-            if (showCamera && cameraGranted) {
-                Spacer(Modifier.height(8.dp))
-                CameraPreview(lifecycleOwner, Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(16.dp)))
-            }
-            Spacer(Modifier.height(7.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("ذاكرة لينا:", color = Lilac, fontSize = 12.sp)
-                Spacer(Modifier.width(7.dp))
-                var memoryDraft by remember { mutableStateOf(memory) }
-                BasicTextField(
-                    value = memoryDraft,
-                    onValueChange = { memoryDraft = it },
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Panel).padding(9.dp),
-                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                    singleLine = true
+                Text(
+                    if (mode == "local") "LOCAL" else "ONLINE",
+                    color = Color(0xFF9DD6B0),
+                    fontSize = 11.sp
                 )
-                Spacer(Modifier.width(6.dp))
-                Button(onClick = { memory = memoryDraft; prefs.edit().putString("memory", memory).apply(); status = "تم حفظ الذاكرة محلياً." }, colors = ButtonDefaults.buttonColors(containerColor = Lilac)) {
-                    Text("حفظ", color = Night, fontSize = 12.sp)
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf("chat" to "المحادثة", "memory" to "الذاكرة", "settings" to "الإعدادات")
+                    .forEach { (key, label) ->
+                        Button(
+                            onClick = { tab = key },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (tab == key) Lilac else Panel,
+                                contentColor = if (tab == key) Night else Color.White
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(label, fontSize = 12.sp)
+                        }
+                    }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            when (tab) {
+                "chat" -> {
+                    Text(
+                        status,
+                        color = if (thinking) Lilac else Color(0xFF9DD6B0),
+                        fontSize = 12.sp
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        items(messages, key = { it.id }) { message ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(15.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (message.role == "user") {
+                                        Color(0xFF303744)
+                                    } else Panel
+                                )
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        if (message.role == "user") "أنت" else "لينا",
+                                        color = Lilac,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        message.content,
+                                        color = Color.White,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("اكتب رسالة للينا...") },
+                            maxLines = 3,
+                            enabled = !thinking
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Button(
+                            onClick = { sendMessage() },
+                            enabled = draft.isNotBlank() && !thinking,
+                            colors = ButtonDefaults.buttonColors(containerColor = Lilac)
+                        ) {
+                            Text("إرسال", color = Night)
+                        }
+                    }
+
+                    Spacer(Modifier.height(5.dp))
+
+                    Text(
+                        "الصوت الحالي يستخدم محرك Android TTS. التعرف الصوتي المتقدم قيد التطوير.",
+                        color = Color.Gray,
+                        fontSize = 10.sp
+                    )
+                }
+
+                "settings" -> {
+                    Column(
+                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("إعدادات الذكاء الاصطناعي", color = Lilac, fontSize = 19.sp)
+
+                        Text("محرك التشغيل", color = Color.White)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    mode = "local"
+                                    prefs.edit().putString("ai_mode", mode).apply()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (mode == "local") Lilac else Panel
+                                )
+                            ) {
+                                Text("محلي Offline", color = if (mode == "local") Night else Color.White)
+                            }
+
+                            Button(
+                                onClick = {
+                                    mode = "cloud"
+                                    prefs.edit().putString("ai_mode", mode).apply()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (mode == "cloud") Lilac else Panel
+                                )
+                            ) {
+                                Text("API سحابي", color = if (mode == "cloud") Night else Color.White)
+                            }
+                        }
+
+                        Divider(color = Color.DarkGray)
+
+                        Text("النموذج المحلي", color = Lilac)
+                        Text(
+                            if (modelPath.isBlank()) "لم يتم اختيار نموذج بعد"
+                            else "النموذج: ${File(modelPath).name}",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                        Button(
+                            onClick = { modelPicker.launch(arrayOf("*/*")) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Lilac)
+                        ) {
+                            Text("اختيار ملف نموذج .task", color = Night)
+                        }
+
+                        Text(
+                            "اختر نموذجاً متوافقاً مع MediaPipe LLM Inference. يجب أن يكون الملف محوّلاً ومهيأً لهذا المحرك.",
+                            color = Color.Gray,
+                            fontSize = 11.sp
+                        )
+
+                        Divider(color = Color.DarkGray)
+
+                        Text("إعدادات API الاختيارية", color = Lilac)
+                        OutlinedTextField(
+                            value = endpoint,
+                            onValueChange = { endpoint = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("رابط Chat Completions") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = modelName,
+                            onValueChange = { modelName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("اسم النموذج") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("API Key") },
+                            singleLine = true
+                        )
+
+                        Button(
+                            onClick = {
+                                ApiKeyVault.save(context, apiKey)
+                                prefs.edit()
+                                    .putString("api_endpoint", endpoint)
+                                    .putString("api_model", modelName)
+                                    .apply()
+                                status = "تم حفظ إعدادات API محلياً."
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Lilac)
+                        ) {
+                            Text("حفظ الإعدادات", color = Night)
+                        }
+
+                        Text(
+                            "مفتاح API يُشفّر باستخدام Android Keystore ولا يُحفظ داخل ملفات المشروع.",
+                            color = Color.Gray,
+                            fontSize = 11.sp
+                        )
+
+                        Divider(color = Color.DarkGray)
+                        Text("الصوت والخصوصية", color = Lilac)
+                        Text(
+                            "الصوت في هذه النسخة يستخدم TTS الموجود في Android. لا يتم تشغيل الميكروفون تلقائياً. اختيار API السحابي يرسل نص المحادثة إلى مزود الخدمة المختار.",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                "memory" -> {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text("إدارة ذاكرة لينا", color = Lilac, fontSize = 19.sp)
+
+                        OutlinedTextField(
+                            value = memoryTitle,
+                            onValueChange = { memoryTitle = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("عنوان الذكرى") },
+                            singleLine = true
+                        )
+
+                        OutlinedTextField(
+                            value = memoryContent,
+                            onValueChange = { memoryContent = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("محتوى الذكرى") },
+                            minLines = 2
+                        )
+
+                        Button(
+                            onClick = {
+                                if (memoryTitle.isNotBlank() && memoryContent.isNotBlank()) {
+                                    scope.launch {
+                                        val item = MemoryEntity(
+                                            id = editingMemoryId,
+                                            title = memoryTitle.trim(),
+                                            content = memoryContent.trim()
+                                        )
+                                        if (editingMemoryId == 0L) dao.insertMemory(item)
+                                        else dao.updateMemory(item)
+
+                                        memoryTitle = ""
+                                        memoryContent = ""
+                                        editingMemoryId = 0L
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Lilac)
+                        ) {
+                            Text(
+                                if (editingMemoryId == 0L) "إضافة ذكرى" else "حفظ التعديل",
+                                color = Night
+                            )
+                        }
+
+                        Divider(color = Color.DarkGray)
+
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            items(memories, key = { it.id }) { memory ->
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = Panel)
+                                ) {
+                                    Column(Modifier.padding(11.dp)) {
+                                        Text(memory.title, color = Lilac, fontWeight = FontWeight.Bold)
+                                        Text(memory.content, color = Color.White, fontSize = 13.sp)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            TextButton(
+                                                onClick = {
+                                                    editingMemoryId = memory.id
+                                                    memoryTitle = memory.title
+                                                    memoryContent = memory.content
+                                                }
+                                            ) {
+                                                Text("تعديل")
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        dao.deleteMemory(memory.id)
+                                                        if (editingMemoryId == memory.id) {
+                                                            editingMemoryId = 0L
+                                                            memoryTitle = ""
+                                                            memoryContent = ""
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Text("حذف", color = Color(0xFFFF8A8A))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            Text("الشخصية هنا نسخة أولية: ردود محلية بسيطة، وليست نموذج ذكاء اصطناعي متقدماً.", color = Color(0xFF858895), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }
-}
-
-private fun hasPermission(context: Context, permission: String): Boolean =
-    ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-
-private fun localReply(message: String, memory: String): String {
-    val normalized = message.lowercase(Locale.ROOT)
-    return when {
-        normalized.contains("سلام") || normalized.contains("مرحبا") || normalized.contains("salam") -> "وعليكم السلام، فرحت كي جيت تهدر معايا. كيف راك اليوم؟"
-        normalized.contains("اسمك") -> "أنا لينا، رفيقتك الافتراضية."
-        normalized.contains("تحب") -> "نقدر نبادلك كلام لطيف ونهتم بالمحادثة تاعنا، ونحب نفهم أكثر واش يفرحك."
-        normalized.contains("كيف حالك") || normalized.contains("واش راكي") -> "راني هنا معاك، ونتمنى تكون بخير. احكيلي واش في بالك."
-        memory.isNotBlank() -> "سمعتك. نتفكر المعلومة اللي حفظتها: $memory. زيد احكيلي أكثر."
-        else -> "فهمت واش قلت. احكيلي أكثر باش نقدر نجاوبك بطريقة أحسن."
-    }
-}
-
-@Composable
-private fun CameraPreview(lifecycleOwner: LifecycleOwner, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    DisposableEffect(lifecycleOwner) {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-        val executor = ContextCompat.getMainExecutor(context)
-        val listener = Runnable {
-            runCatching {
-                val provider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-                provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_FRONT_CAMERA, preview)
-            }
-        }
-        cameraProviderFuture.addListener(listener, executor)
-        onDispose { runCatching { cameraProviderFuture.get().unbindAll() } }
-    }
-    androidx.compose.ui.viewinterop.AndroidView(factory = { previewView }, modifier = modifier)
 }
