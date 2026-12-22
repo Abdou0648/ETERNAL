@@ -141,7 +141,7 @@ ${memoryText.ifBlank { "لا توجد ذكريات محفوظة بعد." }}
             .put("max_tokens", 600)
 
         val connection = URL(urlText).openConnection() as HttpURLConnection
-        try {
+        return try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 20000
             connection.readTimeout = 60000
