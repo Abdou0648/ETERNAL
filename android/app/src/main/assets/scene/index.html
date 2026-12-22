@@ -1,166 +1,260 @@
 <!doctype html><html lang="ar" dir="rtl"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#332335;color:white;font-family:sans-serif}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#2b1b2e;color:white;font-family:sans-serif}
 canvas{display:block;width:100%;height:100%}
 .hud{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:44px 14px 20px;background:linear-gradient(#160e1c77,transparent 25%,transparent 60%,#160e1caa)}
 .top{display:flex;justify-content:space-between;align-items:center}
 .glass{background:#ffffff22;border:1px solid #ffffff38;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:20px;padding:8px 14px;font-size:13px}
 .bottom{display:flex;flex-direction:column;gap:10px}
-.replies{max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;pointer-events:auto}
-.bubble{background:#281a2bcc;border:1px solid #ff9acb44;border-radius:16px;padding:8px 12px;font-size:13px;line-height:1.4}
+.replies{max-height:150px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+.bubble{background:#281a2bd9;border:1px solid #ff9acb55;border-radius:16px;padding:9px 13px;font-size:13px;line-height:1.45}
 .buttons,.chat{display:flex;align-items:center;justify-content:center;gap:8px;pointer-events:auto}
 .buttons{flex-wrap:wrap}
-.buttons button{width:44px;height:44px;border-radius:50%;border:1px solid #ffffff55;background:#ffffff25;color:white;font-size:16px}
+.buttons button{width:44px;height:44px;border-radius:50%;border:1px solid #ffffff55;background:#ffffff25;color:white;font-size:17px}
+.buttons button:active{background:#f4a9d1;color:#241526}
 .chat{padding:8px 12px}
 .chat input{flex:1;min-width:0;background:transparent;color:white;border:0;outline:0;font-size:14px}
 .chat input::placeholder{color:#ffffffaa}
-.chat button{border:0;border-radius:14px;padding:8px 14px;background:#f4a9d1;color:#241526;font-weight:bold}
+.chat button{border:0;border-radius:14px;padding:9px 16px;background:#f4a9d1;color:#241526;font-weight:bold}
 </style>
+<script src="./vendor/three.min.js"></script>
+<script src="./vendor/GLTFLoader.js"></script>
 </head><body>
 <div class="hud">
  <div class="top">
   <span class="glass">ETERNAL · Lina</span>
-  <span class="glass" id="status">جاري التحميل...</span>
+  <span class="glass" id="status">لينا معك الآن ♥</span>
  </div>
  <div class="bottom">
-  <div class="replies" id="replies"></div>
+  <div class="replies" id="replies">
+   <div class="bubble"><b>لينا:</b> أهلاً حبيبي، نورت غرفتي.. كيف أقدر أسعدك اليوم؟</div>
+  </div>
   <div class="buttons">
-   <button onclick="pose('stand')" title="وقوف">🧍‍♀️</button>
-   <button onclick="pose('sit')" title="جلوس">🪑</button>
-   <button onclick="pose('lie')" title="استلقاء">🛏️</button>
-   <button onclick="cameraMode()" title="زاوية الكاميرا">🎥</button>
-   <button onclick="clothes()" title="تغيير الملابس">👗</button>
-   <button onclick="document.querySelector('#vrm').click()" title="استيراد مجسم VRM">➕</button>
-   <button onclick="if(window.AndroidBridge)AndroidBridge.openTabs()" title="الذاكرة والإعدادات">⚙️</button>
+   <button onclick="setPose('stand')" title="وقوف">🧍‍♀️</button>
+   <button onclick="setPose('sit')" title="جلوس">🪑</button>
+   <button onclick="setPose('lie')" title="استلقاء">🛏️</button>
+   <button onclick="cameraMode()" title="الكاميرا">🎥</button>
+   <button onclick="changeClothes()" title="الملابس">👗</button>
+   <button onclick="document.getElementById('modelFile').click()" title="استيراد مجسم GLB">➕</button>
+   <button onclick="openSettings()" title="الإعدادات والذاكرة">⚙️</button>
   </div>
   <div class="chat glass">
-   <input id="msg" placeholder="تحدث مع لينا..." onkeypress="if(event.key==='Enter')send()">
-   <button onclick="send()">إرسال</button>
+   <input id="msg" placeholder="اكتب رسالتك للينا..." onkeypress="if(event.key==='Enter')sendMsg()">
+   <button onclick="sendMsg()">إرسال</button>
   </div>
  </div>
 </div>
-<input id="vrm" type="file" accept=".vrm" hidden>
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@pixiv/three-vrm":"./vendor/three-vrm.module.min.js"}}</script>
-<script type="module">
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/GLTFLoader.js';
-import {VRMLoaderPlugin} from '@pixiv/three-vrm';
+<input id="modelFile" type="file" accept=".glb,.gltf,.vrm" hidden>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x3a243d);
+scene.fog = new THREE.Fog(0x3a243d, 7, 18);
 
-const scene=new THREE.Scene();
-scene.background=new THREE.Color(0x3b263d);
-scene.fog=new THREE.Fog(0x3b263d,7,18);
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 1.8, 5.2);
 
-const camera=new THREE.PerspectiveCamera(36,innerWidth/innerHeight,.1,100);
-camera.position.set(0,1.9,6.2);
-
-const renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setSize(innerWidth,innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
-renderer.outputColorSpace=THREE.SRGBColorSpace;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8));
 document.body.appendChild(renderer.domElement);
 
-scene.add(new THREE.HemisphereLight(0xffe6f4,0x59405b,2.2));
-const light=new THREE.DirectionalLight(0xffd9ed,3.2);light.position.set(-3,6,4);scene.add(light);
-const pink=new THREE.PointLight(0xff8ec7,35,14);pink.position.set(2,3,-2);scene.add(pink);
+scene.add(new THREE.HemisphereLight(0xffe6f4, 0x59405b, 1.5));
+const dirLight = new THREE.DirectionalLight(0xffd9ed, 1.3);
+dirLight.position.set(-3, 6, 4);
+scene.add(dirLight);
+const pinkLight = new THREE.PointLight(0xff7ec3, 1.8, 12);
+pinkLight.position.set(1.5, 2.8, 1.5);
+scene.add(pinkLight);
 
-function block(x,y,z,w,h,d,c){
- const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color:c,roughness:.82}));
- m.position.set(x,y,z);scene.add(m);
+function box(x, y, z, w, h, d, c) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 })
+  );
+  m.position.set(x, y, z);
+  scene.add(m);
+  return m;
 }
-block(0,-.12,0,12,.2,12,0x9e738f);
-block(0,2,-3.1,12,4,.2,0xb886a6);
-block(-1.6,.25,-1.5,2.5,.4,2.4,0x734d68);
-block(-1.6,.5,-1.5,2.5,.2,2.4,0xffe0ee);
-block(-1.6,.9,-2.7,2.5,1,.15,0xd496b5);
-block(-1.6,.68,-2.3,1.2,.18,.6,0xfff2f8);
-block(.5,-.005,.2,3.4,.03,2.5,0xe3a8c6);
-block(-3.3,.4,-1.8,.6,.8,.6,0xc993b3);
 
-const loader=new GLTFLoader();
-loader.register(p=>new VRMLoaderPlugin(p));
-let vrm=null,mode=0,poseName='stand',talk=false,colour=0;
+// الغرفة الوردية الأنيقة
+box(0, -0.1, 0, 12, 0.2, 12, 0x9e738f);
+box(0, 2.2, -3.0, 12, 4.6, 0.2, 0xc48fb0);
+box(-4.2, 2.2, 0, 0.2, 4.6, 10, 0xb07c9d);
+box(-1.5, 0.25, -1.4, 2.4, 0.4, 2.3, 0x734d68);
+box(-1.5, 0.5, -1.4, 2.4, 0.2, 2.3, 0xffe3f0);
+box(-1.5, 0.95, -2.5, 2.4, 1.0, 0.15, 0xd998b8);
+box(-1.5, 0.68, -2.15, 1.2, 0.18, 0.55, 0xffffff);
+box(0.4, 0.01, 0.3, 3.2, 0.02, 2.4, 0xe8accb);
+box(-3.1, 0.4, -1.8, 0.6, 0.8, 0.6, 0xc993b3);
 
-async function load(url){
- document.querySelector('#status').textContent='تحميل الشخصية...';
- const g=await loader.loadAsync(url);
- if(!g.userData.vrm)throw Error('ملف VRM غير صالح');
- if(vrm)scene.remove(vrm.scene);
- vrm=g.userData.vrm;
- vrm.scene.rotation.y=Math.PI;
- vrm.scene.traverse(o=>o.frustumCulled=false);
- scene.add(vrm.scene);
- document.querySelector('#status').textContent='لينا معك الآن ♥';
-}
-load('./default.vrm').catch(e=>document.querySelector('#status').textContent=e.message);
+// مجسم لينا الافتراضي الكامل
+const defaultLina = new THREE.Group();
+const skinMat = new THREE.MeshStandardMaterial({ color: 0xffe0d2, roughness: 0.5 });
+const hairMat = new THREE.MeshStandardMaterial({ color: 0xf0f2f8, roughness: 0.4 });
+let dressMat = new THREE.MeshStandardMaterial({ color: 0xff85c0, roughness: 0.6 });
+const eyeMat = new THREE.MeshStandardMaterial({ color: 0x8c5828, roughness: 0.2 });
 
-document.querySelector('#vrm').onchange=async e=>{
- const f=e.target.files[0];
- if(f)try{await load(URL.createObjectURL(f))}catch(x){alert(x.message)}
-};
+const headGroup = new THREE.Group();
+headGroup.position.set(0, 1.68, 0);
+headGroup.add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 24, 24), skinMat));
+const hairBack = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.65, 20), hairMat);
+hairBack.position.set(0, -0.22, -0.05);
+headGroup.add(hairBack);
+const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.172, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+headGroup.add(hairTop);
 
-window.pose=p=>{
- poseName=p;
- const names={stand:'واقفـة',sit:'جالسـة',lie:'مستلقيـة'};
- document.querySelector('#status').textContent='لينا '+names[p];
-};
-window.cameraMode=()=>{
- mode=(mode+1)%3;
- const names=['لقطة كاملة','لقطة قريبة','زاوية الغرفة'];
- document.querySelector('#status').textContent=names[mode];
-};
-window.clothes=()=>{
- colour=(colour+1)%5;
- const palette=[0xf4a9d1,0x9b9ee0,0xf5e2c8,0x99c7b9,0x3a3a4a];
- if(vrm)vrm.scene.traverse(o=>{
-  if(o.isMesh&&o.material?.color)o.material.color.setHex(palette[colour]);
- });
- document.querySelector('#status').textContent='تم تغيير الإطلالة ✨';
-};
-window.setSpeaking=v=>talk=!!v;
-window.setStatus=s=>document.querySelector('#status').textContent=s;
-window.addBubble=(sender,text)=>{
- const box=document.querySelector('#replies');
- const div=document.createElement('div');
- div.className='bubble';
- div.innerHTML='<b>'+sender+':</b> '+text;
- box.appendChild(div);
- box.scrollTop=box.scrollHeight;
-};
-window.send=()=>{
- const inp=document.querySelector('#msg');
- const t=inp.value.trim();
- if(!t)return;
- inp.value='';
- addBubble('أنت',t);
- if(window.AndroidBridge)AndroidBridge.sendMessage(t);
-};
+const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), eyeMat);
+leftEye.position.set(-0.055, 0.02, 0.145);
+const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), eyeMat);
+rightEye.position.set(0.055, 0.02, 0.145);
+const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.015, 0.02), new THREE.MeshStandardMaterial({ color: 0xe05a7a }));
+mouth.position.set(0, -0.06, 0.15);
+headGroup.add(leftEye, rightEye, mouth);
+defaultLina.add(headGroup);
 
-const clock=new THREE.Clock();let blink=0,nextBlink=2.5;
-function animate(){
- requestAnimationFrame(animate);
- const dt=Math.min(clock.getDelta(),.04),t=clock.elapsedTime;
- if(vrm){
-  const h=vrm.humanoid,head=h?.getNormalizedBoneNode('head'),chest=h?.getNormalizedBoneNode('chest'),hips=h?.getNormalizedBoneNode('hips');
-  if(head){head.rotation.y=Math.sin(t*.55)*.14;head.rotation.x=Math.sin(t*.8)*.04}
-  if(chest)chest.rotation.z=Math.sin(t*1.1)*.015;
-  if(hips){
-   hips.rotation.x=poseName==='sit'?.38:poseName==='lie'?1.15:0;
-   vrm.scene.position.y=poseName==='stand'?0:(poseName==='sit'?-.18:-.42);
+const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 0.55, 20), dressMat);
+torso.position.set(0, 1.25, 0);
+defaultLina.add(torso);
+
+const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.48, 12), skinMat);
+leftArm.position.set(-0.16, 1.25, 0); leftArm.rotation.z = 0.15;
+const rightArm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.48, 12), skinMat);
+rightArm.position.set(0.16, 1.25, 0); rightArm.rotation.z = -0.15;
+defaultLina.add(leftArm, rightArm);
+
+const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.038, 0.78, 14), skinMat);
+leftLeg.position.set(-0.065, 0.58, 0);
+const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.038, 0.78, 14), skinMat);
+rightLeg.position.set(0.065, 0.58, 0);
+defaultLina.add(leftLeg, rightLeg);
+
+let activeModel = defaultLina;
+let customLoaded = false;
+scene.add(activeModel);
+
+// استيراد مجسم GLB / VRM خارجي
+document.getElementById('modelFile').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('status').textContent = 'جاري تحميل المجسم...';
+  const url = URL.createObjectURL(file);
+  const loader = new THREE.GLTFLoader();
+  loader.load(url, function(gltf) {
+    scene.remove(activeModel);
+    const model = gltf.scene;
+    const box3 = new THREE.Box3().setFromObject(model);
+    const size = box3.getSize(new THREE.Vector3());
+    const scale = 1.75 / Math.max(size.y, 0.01);
+    model.scale.setScalar(scale);
+    const center = box3.getCenter(new THREE.Vector3());
+    model.position.set(-center.x * scale, -box3.min.y * scale, -center.z * scale);
+    activeModel = model;
+    customLoaded = true;
+    scene.add(activeModel);
+    document.getElementById('status').textContent = 'تم تركيب مجسم لينا بنجاح ♥';
+  }, undefined, function(err) {
+    document.getElementById('status').textContent = 'تعذر قراءة الملف';
+  });
+});
+
+let camIdx = 0, isTalking = false, dressIdx = 0;
+const dressColors = [0xff85c0, 0x9b9ee0, 0xfff0f5, 0x8fd3c8, 0x2c2c3a];
+
+window.setPose = function(p) {
+  if (p === 'stand') {
+    activeModel.position.set(0.4, 0, 0.3);
+    activeModel.rotation.set(0, 0, 0);
+    if (!customLoaded) { leftLeg.rotation.x = 0; rightLeg.rotation.x = 0; }
+    document.getElementById('status').textContent = 'لينا واقفة أمامك';
+  } else if (p === 'sit') {
+    activeModel.position.set(-1.3, 0.35, -0.5);
+    activeModel.rotation.set(0, 0.3, 0);
+    if (!customLoaded) { leftLeg.rotation.x = -1.3; rightLeg.rotation.x = -1.3; }
+    document.getElementById('status').textContent = 'لينا جالسة على السرير';
+  } else if (p === 'lie') {
+    activeModel.position.set(-1.5, 0.72, -1.4);
+    activeModel.rotation.set(-1.55, 0, 0.2);
+    if (!customLoaded) { leftLeg.rotation.x = 0; rightLeg.rotation.x = 0; }
+    document.getElementById('status').textContent = 'لينا مستلقية على السرير';
   }
-  blink-=dt;
-  if(blink<=0){
-   nextBlink-=dt;
-   if(nextBlink<=0){vrm.expressionManager?.setValue('blink',1);blink=.12;nextBlink=2.2+Math.random()*2.5}
-  }else if(blink<.07)vrm.expressionManager?.setValue('blink',0);
-  vrm.expressionManager?.setValue('aa',talk?(0.4+Math.abs(Math.sin(t*14))*0.5):0);
-  vrm.update(dt);
- }
- const targets=[[0,1.85,6.0],[0,1.45,3.2],[-1.2,2.5,6.8]][mode];
- camera.position.lerp(new THREE.Vector3(...targets),.04);
- camera.lookAt(0,1.05,0);
- renderer.render(scene,camera);
+};
+
+window.cameraMode = function() {
+  camIdx = (camIdx + 1) % 3;
+  const labels = ['لقطة كاملة', 'لقطة قريبة', 'زاوية الغرفة'];
+  document.getElementById('status').textContent = labels[camIdx];
+};
+
+window.changeClothes = function() {
+  dressIdx = (dressIdx + 1) % dressColors.length;
+  dressMat.color.setHex(dressColors[dressIdx]);
+  document.getElementById('status').textContent = 'تم تغيير الفستان ✨';
+};
+
+window.openSettings = function() {
+  if (window.AndroidBridge && window.AndroidBridge.openTabs) {
+    window.AndroidBridge.openTabs();
+  }
+};
+
+window.setSpeaking = function(v) { isTalking = !!v; };
+window.setStatus = function(s) { document.getElementById('status').textContent = s; };
+
+window.addBubble = function(sender, text) {
+  const box = document.getElementById('replies');
+  const div = document.createElement('div');
+  div.className = 'bubble';
+  div.innerHTML = '<b>' + sender + ':</b> ' + text;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+};
+
+window.sendMsg = function() {
+  const inp = document.getElementById('msg');
+  const txt = inp.value.trim();
+  if (!txt) return;
+  inp.value = '';
+  addBubble('أنت', txt);
+  if (window.AndroidBridge && window.AndroidBridge.sendMessage) {
+    window.AndroidBridge.sendMessage(txt);
+  } else {
+    addBubble('لينا', 'أنا أسمعك حبيبي، اضغط ⚙️ لضبط مفتاح الذكاء الاصطناعي أو النموذج المحلي');
+  }
+};
+
+let t = 0;
+function animate() {
+  requestAnimationFrame(animate);
+  t += 0.03;
+
+  if (!customLoaded) {
+    headGroup.rotation.y = Math.sin(t * 0.6) * 0.15;
+    headGroup.rotation.x = Math.sin(t * 0.9) * 0.05;
+    torso.scale.x = 1 + Math.sin(t * 1.5) * 0.02;
+    const blink = (Math.sin(t * 0.8) > 0.98) ? 0.1 : 1.0;
+    leftEye.scale.y = blink; rightEye.scale.y = blink;
+    mouth.scale.y = isTalking ? (1 + Math.abs(Math.sin(t * 10)) * 2.5) : 1.0;
+  } else {
+    activeModel.rotation.y = Math.sin(t * 0.4) * 0.08;
+  }
+
+  const camTargets = [
+    [0, 1.6, 4.8],
+    [0, 1.55, 2.3],
+    [-1.6, 2.2, 5.2]
+  ];
+  const trg = camTargets[camIdx];
+  camera.position.lerp(new THREE.Vector3(trg[0], trg[1], trg[2]), 0.05);
+  camera.lookAt(activeModel.position.x, activeModel.position.y + 1.1, activeModel.position.z);
+
+  renderer.render(scene, camera);
 }
 animate();
-onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)};
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
 </script></body></html>
