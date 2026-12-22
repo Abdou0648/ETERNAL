@@ -123,7 +123,7 @@ private fun EternalRoot(
     var screen by remember { mutableStateOf("scene") }
     var webView by remember { mutableStateOf<WebView?>(null) }
 
-    var mode by remember { mutableStateOf(prefs.getString("ai_mode", "online") ?: "online") }
+    var mode by remember { mutableStateOf(prefs.getString("ai_mode", "cloud") ?: "cloud") }
     var modelPath by remember { mutableStateOf(prefs.getString("model_path", "") ?: "") }
     var endpoint by remember { mutableStateOf(prefs.getString("api_endpoint", "https://openai.com") ?: "") }
     var modelName by remember { mutableStateOf(prefs.getString("api_model", "gpt-4o-mini") ?: "") }
@@ -251,10 +251,10 @@ private fun EternalRoot(
                         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("إعدادات عقل لينا", color = Lilac, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { mode = "online"; prefs.edit().putString("ai_mode", "online").apply() }, modifier = Modifier.weight(1f)) { Text("سحابي (API)") }
+                                Button(onClick = { mode = "cloud"; prefs.edit().putString("ai_mode", "cloud").apply() }, modifier = Modifier.weight(1f)) { Text("سحابي (API)") }
                                 Button(onClick = { mode = "local"; prefs.edit().putString("ai_mode", "local").apply() }, modifier = Modifier.weight(1f)) { Text("محلي (Offline)") }
                             }
-                            if (mode == "online") {
+                            if (mode == "cloud") {
                                 OutlinedTextField(value = endpoint, onValueChange = { endpoint = it; prefs.edit().putString("api_endpoint", it).apply() }, label = { Text("رابط API", color = Color.White) }, textStyle = LocalTextStyle.current.copy(color = Color.White), modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = modelName, onValueChange = { modelName = it; prefs.edit().putString("api_model", it).apply() }, label = { Text("اسم النموذج", color = Color.White) }, textStyle = LocalTextStyle.current.copy(color = Color.White), modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = apiKey, onValueChange = { apiKey = it; ApiKeyVault.save(context, it) }, label = { Text("مفتاح API", color = Color.White) }, textStyle = LocalTextStyle.current.copy(color = Color.White), modifier = Modifier.fillMaxWidth())
