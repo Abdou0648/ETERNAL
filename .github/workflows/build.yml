@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g\ -Dfile.encoding=UTF-8
+  GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
 
 jobs:
   build:
@@ -29,6 +29,16 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Download Three.js and VRM scene assets
+        run: |
+          mkdir -p android/app/src/main/assets/scene/vendor
+          CDN="https://jsdelivr.net"
+          RAW="https://githubusercontent.com"
+          curl -fLsS --retry 3 "$CDN/three@0.170.0/build/three.module.js" -o android/app/src/main/assets/scene/vendor/three.module.js
+          curl -fLsS --retry 3 "$CDN/three@0.170.0/examples/jsm/loaders/GLTFLoader.js" -o android/app/src/main/assets/scene/vendor/GLTFLoader.js
+          curl -fLsS --retry 3 "$CDN/@pixiv/three-vrm@3/lib/three-vrm.module.min.js" -o android/app/src/main/assets/scene/vendor/three-vrm.module.min.js
+          curl -fLsS --retry 3 "$RAW/VRM1_Constraint_Twist_Sample.vrm" -o android/app/src/main/assets/scene/default.vrm
+
       - name: Build debug APK
         working-directory: android
         run: gradle --no-daemon --stacktrace :app:assembleDebug
@@ -39,4 +49,3 @@ jobs:
           name: ETERNAL-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
