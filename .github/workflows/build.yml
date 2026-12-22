@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir -p android/app/src/main/assets/scene/vendor
           curl -fLsS --retry 3 https://cloudflare.com -o android/app/src/main/assets/scene/vendor/three.min.js
-          curl -fLsS --retry 3 https://jsdelivr.net -o android/app/src/main/assets/scene/vendor/GLTFLoader.js
+          curl -fLsS --retry 3 https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js -o android/app/src/main/assets/scene/vendor/GLTFLoader.js
 
       - name: Build debug APK
         working-directory: android
