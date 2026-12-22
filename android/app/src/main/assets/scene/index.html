@@ -205,7 +205,10 @@ window.addBubble = function(sender, text) {
   const box = document.getElementById('replies');
   const div = document.createElement('div');
   div.className = 'bubble';
-  div.innerHTML = '<b>' + sender + ':</b> ' + text;
+  const label = document.createElement('b');
+  label.textContent = sender + ': ';
+  div.appendChild(label);
+  div.appendChild(document.createTextNode(text));
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
 };
